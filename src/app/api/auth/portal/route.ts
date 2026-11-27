@@ -58,7 +58,9 @@ export async function GET(req: NextRequest) {
   const sigla = norm(filialNome.split("—")[0]);
   const doLogin = todas.filter((f) => [sigla, "jcb " + sigla, norm(filialNome)].includes(norm(f.nome)) || norm(f.codigo) === sigla);
   const filial = doLogin[0];
-  if (!filial && !portalAdmin) {
+  // G&A (Corporativo) vê todas as filiais, como o administrador
+  const todasFiliais = sigla === norm("G&A");
+  if (!filial && !portalAdmin && !todasFiliais) {
     return erro(`A filial "${filialNome}" do portal não existe no Controle de Frota. Os nomes das filiais precisam ser iguais nos dois sistemas.`);
   }
 
@@ -72,7 +74,7 @@ export async function GET(req: NextRequest) {
         name: nome,
         email,
         passwordHash: await hash(randomBytes(24).toString("hex"), 10),
-        role: portalAdmin ? "ADMIN" : "SUPERVISOR",
+        role: portalAdmin ? "ADMIN" : todasFiliais ? "GERENTE" : "SUPERVISOR",
         filialId: filial?.id ?? null,
       })
       .returning();
@@ -84,7 +86,8 @@ export async function GET(req: NextRequest) {
     email: user.email,
     role: user.role,
     filialId: user.filialId,
-    portalFilialIds: portalAdmin ? null : doLogin.map((f) => f.id),
+    portalFilialIds: portalAdmin || todasFiliais ? null : doLogin.map((f) => f.id),
+    portalTodas: todasFiliais || undefined,
   });
 
   const res = NextResponse.redirect(new URL(user.role === "CONDUTOR" ? "/meu-veiculo" : "/", req.url));
