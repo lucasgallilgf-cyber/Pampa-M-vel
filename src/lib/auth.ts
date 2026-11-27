@@ -19,6 +19,8 @@ export type SessionPayload = {
   role: "ADMIN" | "GERENTE" | "SUPERVISOR" | "CONDUTOR";
   filialId: string | null;
   portalFilialIds?: string[] | null;
+  /** Entrou pelo portal como G&A (Corporativo): vê todas as filiais */
+  portalTodas?: boolean;
 };
 
 export async function signSession(payload: SessionPayload): Promise<string> {
@@ -84,6 +86,7 @@ const NO_FILIAL_SENTINEL = "__sem_filial_cadastrada__";
 export async function getAllowedFilialIds(
   session: SessionPayload
 ): Promise<string[] | null> {
+  if (session.portalTodas) return null;
   if (session.portalFilialIds?.length) return session.portalFilialIds;
   if (session.role !== "SUPERVISOR") return null;
   const extras = await listUserFiliaisIds(session.id);
