@@ -1,18 +1,32 @@
 import Link from "next/link";
+import { asc } from "drizzle-orm";
+import { db } from "@/db";
+import { filiais as filiaisTable } from "@/db/schema";
 import { requireUser } from "@/lib/auth";
 import AppShell from "@/components/AppShell";
-import { executarLembretes, emailsAnalistas } from "@/lib/lembretes";
+import { executarLembretes } from "@/lib/lembretes";
+import {
+  BLOCOS,
+  BLOCO_INFO,
+  listarBlocos,
+  listarEmailsManuais,
+} from "@/lib/lembreteConfig";
 import { remetente } from "@/lib/mailer";
 import LembreteForm from "./LembreteForm";
+import { AdicionarEmailForm, BlocoConfigForm } from "./BlocoForms";
+import { removerEmailAction } from "./actions";
 
 export const dynamic = "force-dynamic";
 
-const PAPEL = { SUPERVISOR: "Supervisor", GERENTE: "Gerente", ANALISTA: "Analista" } as const;
-
 export default async function LembretesPage() {
   const session = await requireUser(["ADMIN"]);
-  const { configurado, resultados } = await executarLembretes({ simular: true });
-  const analistas = emailsAnalistas();
+  const [{ configurado, resultados }, blocos, manuais, listaFiliais] = await Promise.all([
+    executarLembretes({ simular: true }),
+    listarBlocos(),
+    listarEmailsManuais(),
+    db.select({ id: filiaisTable.id, nome: filiaisTable.nome }).from(filiaisTable).orderBy(asc(filiaisTable.nome)),
+  ]);
+  const nomeFilial = new Map(listaFiliais.map((f) => [f.id, f.nome]));
   const comPendencia = resultados.filter((r) => r.status !== "sem_pendencia");
 
   return (
@@ -24,10 +38,10 @@ export default async function LembretesPage() {
           </Link>
           <h1 className="mt-1 text-xl font-semibold text-slate-900">Lembretes por e-mail</h1>
           <p className="text-sm text-slate-500">
-            Toda segunda-feira o sistema envia, de {remetente()}, um e-mail aos
-            supervisores (da filial de cada um), gerentes e analistas (todas as
-            filiais) com os veículos sem checklist no mês e as avarias ainda não
-            resolvidas. Só recebe quem tem pendência.
+            De segunda a sexta, às 8h (Cuiabá), o sistema envia de {remetente()} os
+            veículos sem checklist no mês e as avarias ainda não resolvidas. Cada
+            bloco abaixo tem os seus e-mails e define quais painéis recebe. Só recebe
+            quem tem pendência; quem está em mais de um bloco recebe um e-mail só.
           </p>
         </div>
 
@@ -39,16 +53,74 @@ export default async function LembretesPage() {
           </p>
         )}
 
-        <div className="rounded-xl border border-slate-200 bg-white p-5">
-          <h2 className="mb-1 text-sm font-semibold uppercase tracking-wide text-slate-500">
-            Analistas que recebem o resumo de todas as filiais
-          </h2>
-          <p className="text-sm text-slate-700">
-            {analistas.length > 0
-              ? analistas.join(", ")
-              : "Nenhum cadastrado. Adicione os e-mails (separados por vírgula) na variável LEMBRETE_ANALISTAS."}
-          </p>
-        </div>
+        {BLOCOS.map((bloco, idx) => {
+          const info = BLOCO_INFO[bloco];
+          const cfg = blocos.find((b) => b.bloco === bloco)!;
+          const lista = manuais.filter((m) => m.bloco === bloco);
+          const escopoFiliais = info.escopo === "filiais";
+          return (
+            <section
+              key={bloco}
+              className={`rounded-xl border bg-white p-5 ${
+                cfg.ativo ? "border-slate-200" : "border-slate-200 opacity-70"
+              }`}
+            >
+              <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-500">
+                {idx + 1}. {info.titulo}
+              </h2>
+              <p className="mb-3 mt-1 text-sm text-slate-600">{info.descricao}</p>
+
+              <BlocoConfigForm
+                bloco={bloco}
+                ativo={cfg.ativo}
+                checklist={cfg.checklist}
+                avarias={cfg.avarias}
+              />
+
+              <div className="mt-4">
+                <p className="mb-1 text-xs font-medium uppercase tracking-wide text-slate-400">
+                  E-mails cadastrados aqui ({lista.length})
+                </p>
+                {lista.length === 0 ? (
+                  <p className="text-sm text-slate-500">Nenhum e-mail cadastrado neste bloco.</p>
+                ) : (
+                  <ul className="divide-y divide-slate-100 text-sm">
+                    {lista.map((m) => (
+                      <li key={m.id} className="flex items-start justify-between gap-3 py-1.5">
+                        <div>
+                          <span className="text-slate-900">{m.nome}</span>{" "}
+                          <span className="text-slate-500">({m.email})</span>
+                          <div className="text-xs text-slate-400">
+                            {escopoFiliais
+                              ? m.filialIds.map((id) => nomeFilial.get(id) ?? id).join(", ")
+                              : "Todas as filiais"}
+                          </div>
+                        </div>
+                        <form action={removerEmailAction}>
+                          <input type="hidden" name="id" value={m.id} />
+                          <button
+                            type="submit"
+                            className="text-xs text-red-600 hover:underline"
+                          >
+                            Remover
+                          </button>
+                        </form>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+
+              <div className="mt-3">
+                <AdicionarEmailForm
+                  bloco={bloco}
+                  escopoFiliais={escopoFiliais}
+                  filiais={listaFiliais}
+                />
+              </div>
+            </section>
+          );
+        })}
 
         <div className="rounded-xl border border-slate-200 bg-white p-5">
           <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-slate-500">
@@ -56,7 +128,7 @@ export default async function LembretesPage() {
           </h2>
           {comPendencia.length === 0 ? (
             <p className="text-sm text-slate-600">
-              Ninguém: não há pendências, ou não há supervisores/gerentes/analistas com e-mail cadastrado.
+              Ninguém: não há pendências, ou não há e-mails nos blocos ligados.
             </p>
           ) : (
             <div className="overflow-x-auto">
@@ -64,7 +136,7 @@ export default async function LembretesPage() {
                 <thead className="text-xs text-slate-500">
                   <tr>
                     <th className="py-1 pr-3">Nome</th>
-                    <th className="py-1 pr-3">Papel</th>
+                    <th className="py-1 pr-3">Bloco</th>
                     <th className="py-1 pr-3">Filiais</th>
                     <th className="py-1 pr-3 text-right">Sem checklist</th>
                     <th className="py-1 text-right">Avarias</th>
@@ -77,7 +149,9 @@ export default async function LembretesPage() {
                         {r.nome}
                         <div className="text-xs text-slate-400">{r.email}</div>
                       </td>
-                      <td className="py-1.5 pr-3">{PAPEL[r.papel]}</td>
+                      <td className="py-1.5 pr-3">
+                        {r.blocos.map((b) => BLOCO_INFO[b].titulo).join(", ")}
+                      </td>
                       <td className="py-1.5 pr-3">
                         {r.filiais.length > 3
                           ? `${r.filiais.length} filiais`

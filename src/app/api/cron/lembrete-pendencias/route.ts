@@ -16,8 +16,8 @@ function autorizado(req: NextRequest): boolean {
 }
 
 /**
- * Lembrete semanal (Vercel Cron, ver vercel.json): e-mail para supervisores,
- * gerentes e analistas com os veículos sem checklist no mês e as avarias
+ * Lembrete diário em dias úteis (Vercel Cron, ver vercel.json): e-mail aos blocos
+ * configurados na tela Lembretes, com os veículos sem checklist no mês e as avarias
  * ainda abertas. A Vercel chama esta rota com "Authorization: Bearer
  * CRON_SECRET".
  *

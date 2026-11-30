@@ -9,6 +9,13 @@ import {
   vehicles,
 } from "@/db/schema";
 import { currentMonthRange } from "./domain";
+import {
+  BLOCO_INFO,
+  Bloco,
+  emailValido,
+  listarBlocos,
+  listarEmailsManuais,
+} from "./lembreteConfig";
 import { emailConfigurado, enviarEmail } from "./mailer";
 
 const SITE_URL = process.env.APP_URL || "https://frota-checklist.vercel.app";
@@ -99,34 +106,32 @@ export async function carregarPendencias(): Promise<PendenciaFilial[]> {
     .sort((a, b) => a.filialNome.localeCompare(b.filialNome, "pt-BR"));
 }
 
+/** Uma regra de recebimento: vem de um bloco (ou de um cadastro dentro dele). */
+export type Regra = {
+  bloco: Bloco;
+  /** null = todas as filiais */
+  filialIds: string[] | null;
+  checklist: boolean;
+  avarias: boolean;
+};
+
 export type Destinatario = {
   nome: string;
   email: string;
-  papel: "SUPERVISOR" | "GERENTE" | "ANALISTA";
-  /** null = todas as filiais */
-  filialIds: string[] | null;
+  /** Uma pessoa pode estar em mais de um bloco: recebe um único e-mail. */
+  regras: Regra[];
 };
 
-function parseEmails(valor: string | undefined): string[] {
-  return (valor ?? "")
-    .split(/[;,\s]+/)
-    .map((e) => e.trim().toLowerCase())
-    .filter((e) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e));
-}
-
-/** E-mails dos analistas (que recebem o resumo de todas as filiais). */
-export function emailsAnalistas(): string[] {
-  return Array.from(new Set(parseEmails(process.env.LEMBRETE_ANALISTAS)));
-}
-
 /**
- * Quem recebe: supervisores (só as filiais deles: principal + adicionais),
- * gerentes (todas) e analistas (todas; lista em LEMBRETE_ANALISTAS).
- * Usuários inativos ficam de fora. Se o mesmo e-mail aparece em mais de um
- * papel, vale o que enxerga mais filiais.
+ * Quem recebe, conforme os blocos configurados na tela Lembretes. Bloco
+ * desligado não envia nada. Usuários inativos ficam de fora. Se a mesma
+ * pessoa está em mais de um bloco, ela recebe um único e-mail com a soma do
+ * que cada bloco lhe dá (filiais e painéis de cada regra, sem misturar).
  */
 export async function carregarDestinatarios(): Promise<Destinatario[]> {
-  const [lista, extras] = await Promise.all([
+  const [blocos, manuais, lista, extras] = await Promise.all([
+    listarBlocos(),
+    listarEmailsManuais(),
     db
       .select({
         id: users.id,
@@ -148,39 +153,89 @@ export async function carregarDestinatarios(): Promise<Destinatario[]> {
   }
 
   const porEmail = new Map<string, Destinatario>();
-  const adicionar = (d: Destinatario) => {
-    const atual = porEmail.get(d.email);
-    if (!atual || (atual.filialIds !== null && d.filialIds === null)) {
-      porEmail.set(d.email, d);
+  const adicionar = (nome: string, email: string, regra: Regra) => {
+    const atual = porEmail.get(email);
+    if (!atual) {
+      porEmail.set(email, { nome, email, regras: [regra] });
+      return;
     }
+    atual.regras.push(regra);
+    if (atual.nome === atual.email && nome !== email) atual.nome = nome;
   };
 
-  for (const u of lista) {
-    const email = u.email.trim().toLowerCase();
-    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) continue;
-    if (u.role === "GERENTE") {
-      adicionar({ nome: u.name, email, papel: "GERENTE", filialIds: null });
-    } else if (u.role === "SUPERVISOR") {
-      const ids = new Set(extrasPorUsuario.get(u.id) ?? []);
-      if (u.filialId) ids.add(u.filialId);
-      if (ids.size === 0) continue;
-      adicionar({ nome: u.name, email, papel: "SUPERVISOR", filialIds: Array.from(ids) });
+  for (const cfg of blocos) {
+    if (!cfg.ativo || (!cfg.checklist && !cfg.avarias)) continue;
+    const info = BLOCO_INFO[cfg.bloco];
+    const base = { bloco: cfg.bloco, checklist: cfg.checklist, avarias: cfg.avarias };
+
+    if (info.cargoAuto) {
+      for (const u of lista) {
+        if (u.role !== info.cargoAuto) continue;
+        const email = u.email.trim().toLowerCase();
+        if (!emailValido(email)) continue;
+        const ids = new Set(extrasPorUsuario.get(u.id) ?? []);
+        if (u.filialId) ids.add(u.filialId);
+        if (ids.size === 0) {
+          // Supervisor sem filial não tem o que receber; gerente sem filial
+          // segue como antes: recebe todas.
+          if (info.cargoAuto === "SUPERVISOR") continue;
+          adicionar(u.name, email, { ...base, filialIds: null });
+        } else {
+          adicionar(u.name, email, { ...base, filialIds: Array.from(ids) });
+        }
+      }
     }
-  }
-  for (const email of emailsAnalistas()) {
-    adicionar({ nome: email, email, papel: "ANALISTA", filialIds: null });
+
+    for (const m of manuais) {
+      if (m.bloco !== cfg.bloco) continue;
+      if (info.escopo === "todas") {
+        adicionar(m.nome, m.email, { ...base, filialIds: null });
+      } else if (m.filialIds.length > 0) {
+        adicionar(m.nome, m.email, { ...base, filialIds: m.filialIds });
+      }
+    }
   }
 
   return Array.from(porEmail.values()).sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
 }
 
+/** Blocos (sem repetir) de onde a pessoa recebe. */
+export function blocosDoDestinatario(d: Destinatario): Bloco[] {
+  return Array.from(new Set(d.regras.map((r) => r.bloco)));
+}
+
+/**
+ * Pendências que o destinatário deve ver: para cada filial, só entram os
+ * painéis (sem checklist / avarias) que alguma regra dele libera naquela
+ * filial. Filial que fica sem nada some.
+ */
 export function pendenciasDoDestinatario(
   todas: PendenciaFilial[],
   d: Destinatario
 ): PendenciaFilial[] {
-  if (d.filialIds === null) return todas;
-  const set = new Set(d.filialIds);
-  return todas.filter((f) => set.has(f.filialId));
+  const saida: PendenciaFilial[] = [];
+  for (const f of todas) {
+    const aplicaveis = d.regras.filter(
+      (r) => r.filialIds === null || r.filialIds.includes(f.filialId)
+    );
+    const verChecklist = aplicaveis.some((r) => r.checklist);
+    const verAvarias = aplicaveis.some((r) => r.avarias);
+    const copia: PendenciaFilial = {
+      ...f,
+      semChecklist: verChecklist ? f.semChecklist : [],
+      avarias: verAvarias ? f.avarias : [],
+    };
+    if (copia.semChecklist.length > 0 || copia.avarias.length > 0) saida.push(copia);
+  }
+  return saida;
+}
+
+/** Quais painéis aparecem para esta pessoa (para montar o texto do e-mail). */
+export function painelDoDestinatario(d: Destinatario): { checklist: boolean; avarias: boolean } {
+  return {
+    checklist: d.regras.some((r) => r.checklist),
+    avarias: d.regras.some((r) => r.avarias),
+  };
 }
 
 function esc(s: string): string {
@@ -210,7 +265,8 @@ function mesReferencia(): string {
 
 export function montarEmail(
   nome: string,
-  pendencias: PendenciaFilial[]
+  pendencias: PendenciaFilial[],
+  painel: { checklist: boolean; avarias: boolean } = { checklist: true, avarias: true }
 ): { assunto: string; html: string } {
   const totalSem = pendencias.reduce((s, f) => s + f.semChecklist.length, 0);
   const totalAv = pendencias.reduce((s, f) => s + f.avarias.length, 0);
@@ -227,11 +283,11 @@ export function montarEmail(
   const resumo =
     pendencias.length > 1
       ? `<table style="border-collapse:collapse;width:100%;margin:12px 0 4px;">
-  <tr><th style="${th}">Filial</th><th style="${th}text-align:right;">Veículos</th><th style="${th}text-align:right;">Sem checklist</th><th style="${th}text-align:right;">Avarias abertas</th></tr>
+  <tr><th style="${th}">Filial</th>${painel.checklist ? `<th style="${th}text-align:right;">Veículos</th><th style="${th}text-align:right;">Sem checklist</th>` : ""}${painel.avarias ? `<th style="${th}text-align:right;">Avarias abertas</th>` : ""}</tr>
   ${pendencias
     .map(
       (f) =>
-        `<tr><td style="${td}">${esc(f.filialNome)}</td><td style="${td}text-align:right;">${f.totalVeiculos}</td><td style="${td}text-align:right;">${f.semChecklist.length}</td><td style="${td}text-align:right;">${f.avarias.length}</td></tr>`
+        `<tr><td style="${td}">${esc(f.filialNome)}</td>${painel.checklist ? `<td style="${td}text-align:right;">${f.totalVeiculos}</td><td style="${td}text-align:right;">${f.semChecklist.length}</td>` : ""}${painel.avarias ? `<td style="${td}text-align:right;">${f.avarias.length}</td>` : ""}</tr>`
     )
     .join("")}
 </table>`
@@ -269,10 +325,16 @@ export function montarEmail(
 
   const html = `<div style="font-family:Segoe UI,Arial,sans-serif;max-width:720px;margin:0 auto;color:#0f172a;">
 <h1 style="font-size:18px;margin:0 0 8px;">Pendências da frota — ${esc(mes)}</h1>
-<p style="font-size:14px;line-height:1.5;margin:0 0 4px;">Olá, ${esc(nome)}. Abaixo estão os veículos que ainda não tiveram o checklist deste mês e as avarias que continuam em aberto${pendencias.length > 1 ? " nas filiais sob sua responsabilidade" : " na sua filial"}. Por favor, regularize o quanto antes.</p>
+<p style="font-size:14px;line-height:1.5;margin:0 0 4px;">Olá, ${esc(nome)}. Abaixo ${
+    painel.checklist && painel.avarias
+      ? "estão os veículos que ainda não tiveram o checklist deste mês e as avarias que continuam em aberto"
+      : painel.checklist
+        ? "estão os veículos que ainda não tiveram o checklist deste mês"
+        : "estão as avarias que continuam em aberto"
+  }${pendencias.length > 1 ? " nas filiais sob sua responsabilidade" : " na sua filial"}. Por favor, acompanhe a regularização.</p>
 ${resumo}${blocos}
 <p style="margin-top:24px;"><a href="${esc(SITE_URL)}" style="display:inline-block;background:#0f172a;color:#fff;text-decoration:none;padding:10px 16px;border-radius:8px;font-size:14px;">Abrir o Controle de Frota</a></p>
-<p style="margin-top:20px;font-size:12px;color:#94a3b8;">E-mail automático do Controle de Frota Pampa. Quando o checklist for feito e as avarias forem resolvidas, o veículo sai desta lista.</p>
+<p style="margin-top:20px;font-size:12px;color:#94a3b8;">E-mail automático do Controle de Frota Pampa. Quando a pendência for regularizada, o veículo sai desta lista.</p>
 </div>`;
 
   return { assunto, html };
@@ -281,7 +343,7 @@ ${resumo}${blocos}
 export type ResultadoEnvio = {
   nome: string;
   email: string;
-  papel: Destinatario["papel"];
+  blocos: Bloco[];
   filiais: string[];
   semChecklist: number;
   avarias: number;
@@ -310,7 +372,7 @@ export async function executarLembretes(opts: {
     const base: ResultadoEnvio = {
       nome: d.nome,
       email: d.email,
-      papel: d.papel,
+      blocos: blocosDoDestinatario(d),
       filiais: doDest.map((f) => f.filialNome),
       semChecklist: doDest.reduce((s, f) => s + f.semChecklist.length, 0),
       avarias: doDest.reduce((s, f) => s + f.avarias.length, 0),
@@ -325,7 +387,7 @@ export async function executarLembretes(opts: {
       continue;
     }
     try {
-      const { assunto, html } = montarEmail(d.nome, doDest);
+      const { assunto, html } = montarEmail(d.nome, doDest, painelDoDestinatario(d));
       await enviarEmail({
         para: [opts.redirecionarPara ?? d.email],
         assunto: opts.redirecionarPara ? `[TESTE para ${d.email}] ${assunto}` : assunto,

@@ -35,7 +35,7 @@ export default function LembreteForm({ podeEnviar }: { podeEnviar: boolean }) {
           onClick={(e) => {
             if (
               !window.confirm(
-                "Enviar agora o e-mail de pendências para todos os supervisores, gerentes e analistas listados?"
+                "Enviar agora o e-mail de pendências para todos os destinatários dos blocos ligados?"
               )
             ) {
               e.preventDefault();
