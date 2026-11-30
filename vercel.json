@@ -1,5 +1,5 @@
 {
   "crons": [
-    { "path": "/api/cron/lembrete-pendencias", "schedule": "0 12 * * 1" }
+    { "path": "/api/cron/lembrete-pendencias", "schedule": "0 12 * * 1-5" }
   ]
 }
