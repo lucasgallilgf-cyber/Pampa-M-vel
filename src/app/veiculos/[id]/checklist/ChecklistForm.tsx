@@ -456,7 +456,7 @@ export default function ChecklistForm({
 // toque). Aqui cada vez que o usuário escolhe algo (seja pela câmera, seja
 // pela galeria) o resultado é somado à lista, com miniaturas e botão de
 // remover individualmente.
-function PhotoPicker({
+export function PhotoPicker({
   files,
   onChange,
   accent,

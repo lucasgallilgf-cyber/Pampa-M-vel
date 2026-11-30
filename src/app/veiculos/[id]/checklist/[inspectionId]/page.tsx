@@ -83,6 +83,14 @@ export default async function InspectionDetailPage(
             >
               Baixar PDF
             </a>
+            {session.role === "ADMIN" && (
+              <Link
+                href={`/veiculos/${id}/checklist/${inspection.id}/editar`}
+                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              >
+                Editar
+              </Link>
+            )}
             {canDelete && <DeleteInspectionButton id={inspection.id} />}
           </div>
         </div>

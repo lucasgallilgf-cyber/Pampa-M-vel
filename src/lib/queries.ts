@@ -377,6 +377,7 @@ export async function getInspectionDetail(id: string) {
       performedById: inspections.performedById,
       performedByNome: users.name,
       occurrenceId: sql<string | null>`(select id from ${occurrences} where ${occurrences.inspectionId} = ${inspections.id} limit 1)`,
+      relato: sql<string | null>`(select relato from ${occurrences} where ${occurrences.inspectionId} = ${inspections.id} limit 1)`,
     })
     .from(inspections)
     .leftJoin(vehicles, eq(inspections.vehicleId, vehicles.id))
