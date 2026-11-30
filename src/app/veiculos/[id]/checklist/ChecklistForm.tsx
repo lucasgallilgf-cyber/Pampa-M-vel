@@ -7,7 +7,13 @@ import { compressImage } from "@/lib/imageCompress";
 import { submitChecklistAction, ChecklistFormState } from "./actions";
 import { formatKm, nextRevisionKm, REVISION_MILESTONES } from "@/lib/domain";
 
-type ItemDef = { id: string; label: string; category: string; order: number };
+type ItemDef = {
+  id: string;
+  label: string;
+  category: string;
+  order: number;
+  photoRequired: boolean;
+};
 type Vehicle = {
   id: string;
   placa: string;
@@ -93,11 +99,15 @@ export default function ChecklistForm({
     setClientError(null);
 
     const semFoto = itemDefs.find(
-      (d) => items[d.id].status === "AVARIA" && items[d.id].photos.length === 0
+      (d) =>
+        (items[d.id].status === "AVARIA" || d.photoRequired) &&
+        items[d.id].photos.length === 0
     );
     if (semFoto) {
       setClientError(
-        `Adicione pelo menos uma foto do item "${semFoto.label}" (marcado como avaria).`
+        items[semFoto.id].status === "AVARIA"
+          ? `Adicione pelo menos uma foto do item "${semFoto.label}" (marcado como avaria).`
+          : `Adicione pelo menos uma foto do item "${semFoto.label}" (foto obrigatória).`
       );
       return;
     }
@@ -357,8 +367,16 @@ export default function ChecklistForm({
 
                       {itemState.status === "OK" && (
                         <div className="mt-2">
-                          <label className="mb-1 block text-xs font-medium text-slate-500">
-                            Fotos (opcional, pode adicionar várias)
+                          <label
+                            className={`mb-1 block text-xs font-medium ${
+                              def.photoRequired
+                                ? "text-slate-700"
+                                : "text-slate-500"
+                            }`}
+                          >
+                            {def.photoRequired
+                              ? "Fotos (obrigatório, pode adicionar várias)"
+                              : "Fotos (opcional, pode adicionar várias)"}
                           </label>
                           <PhotoPicker
                             files={itemState.photos}

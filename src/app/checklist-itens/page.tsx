@@ -4,6 +4,7 @@ import Badge from "@/components/Badge";
 import { listAllChecklistItemDefs } from "@/lib/queries";
 import ChecklistItemForm from "./ChecklistItemForm";
 import ToggleActiveButton from "./ToggleActiveButton";
+import ItemRulesForm from "./ItemRulesForm";
 
 export default async function ChecklistItensPage() {
   const session = await requireUser(["ADMIN"]);
@@ -45,10 +46,8 @@ export default async function ChecklistItensPage() {
             </div>
             <div className="divide-y divide-slate-100">
               {catItems.map((item) => (
-                <div
-                  key={item.id}
-                  className="flex items-center justify-between gap-4 px-4 py-2.5"
-                >
+                <div key={item.id} className="px-4 py-2.5">
+                <div className="flex items-center justify-between gap-4">
                   <div className="flex items-center gap-2">
                     <p
                       className={`text-sm ${
@@ -70,6 +69,12 @@ export default async function ChecklistItensPage() {
                     label={item.label}
                     active={item.active}
                   />
+                </div>
+                <ItemRulesForm
+                  id={item.id}
+                  photoRequired={item.photoRequired}
+                  excludedModelos={item.excludedModelos}
+                />
                 </div>
               ))}
             </div>

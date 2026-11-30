@@ -6,6 +6,7 @@ import {
 } from "@/lib/auth";
 import AppShell from "@/components/AppShell";
 import { getVehicleDetail, listChecklistItemDefs } from "@/lib/queries";
+import { itemAplicaAoVeiculo } from "@/lib/domain";
 import ChecklistForm from "./ChecklistForm";
 
 export default async function ChecklistPage(
@@ -14,7 +15,7 @@ export default async function ChecklistPage(
   const session = await requireUser(["ADMIN", "SUPERVISOR", "CONDUTOR"]);
   const { id } = await props.params;
 
-  const [data, itemDefs] = await Promise.all([
+  const [data, todosItens] = await Promise.all([
     getVehicleDetail(id),
     listChecklistItemDefs(),
   ]);
@@ -29,6 +30,11 @@ export default async function ChecklistPage(
     redirect("/meu-veiculo");
   }
 
+  // Itens que "não se aplicam" ao modelo deste veículo (ex.: banco traseiro
+  // na Strada) nem aparecem no formulário.
+  const itemDefs = todosItens.filter((d) =>
+    itemAplicaAoVeiculo(d.excludedModelos, data.vehicle)
+  );
   const categories = Array.from(new Set(itemDefs.map((d) => d.category)));
 
   return (

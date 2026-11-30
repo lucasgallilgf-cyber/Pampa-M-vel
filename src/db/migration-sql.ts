@@ -278,4 +278,11 @@ export const INCREMENTAL_MIGRATIONS: { id: string; statements: string[] }[] = [
       `CREATE INDEX IF NOT EXISTS "vehicle_revisions_vehicle_idx" ON "vehicle_revisions" USING btree ("vehicle_id");`,
     ],
   },
+  {
+    id: "0011_checklist_item_rules",
+    statements: [
+      `ALTER TABLE "checklist_item_defs" ADD COLUMN IF NOT EXISTS "photo_required" boolean DEFAULT false NOT NULL;`,
+      `ALTER TABLE "checklist_item_defs" ADD COLUMN IF NOT EXISTS "excluded_modelos" text;`,
+    ],
+  },
 ];

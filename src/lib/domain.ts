@@ -125,3 +125,33 @@ export function currentMonthRange(): { start: Date; end: Date } {
   const end = new Date(now.getFullYear(), now.getMonth() + 1, 1);
   return { start, end };
 }
+
+
+function normalizarTexto(v: string): string {
+  return v
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
+}
+
+/** Palavras da regra "não se aplica aos modelos" (separadas por vírgula,
+ * ponto e vírgula ou quebra de linha). */
+export function parseModelosExcluidos(raw: string | null | undefined): string[] {
+  return (raw ?? "")
+    .split(/[,;\n]+/)
+    .map(normalizarTexto)
+    .filter(Boolean);
+}
+
+/** O item vale para este veículo? Não vale quando alguma das palavras
+ * excluídas aparece na marca/modelo (ex.: "strada" em "Fiat Strada"). */
+export function itemAplicaAoVeiculo(
+  excludedModelos: string | null | undefined,
+  veiculo: { marca?: string | null; modelo: string }
+): boolean {
+  const palavras = parseModelosExcluidos(excludedModelos);
+  if (palavras.length === 0) return true;
+  const alvo = normalizarTexto(`${veiculo.marca ?? ""} ${veiculo.modelo}`);
+  return !palavras.some((p) => alvo.includes(p));
+}

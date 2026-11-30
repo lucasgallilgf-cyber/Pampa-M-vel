@@ -304,7 +304,44 @@ export async function getVehicleDetail(id: string) {
   return { vehicle, inspections: inspectionRows, occurrences: occurrenceRows };
 }
 
+/**
+ * Garante que as colunas das regras por item (foto obrigatória / modelos
+ * excluídos) existem no banco. Roda só uma vez por instância e só altera a
+ * tabela se faltar coluna — assim o deploy não depende de ninguém rodar
+ * /api/migrate antes (sem isso, a lista de itens quebraria até a migração).
+ */
+let itemRuleColumnsReady: Promise<void> | null = null;
+export function ensureChecklistItemRuleColumns(): Promise<void> {
+  itemRuleColumnsReady ??= (async () => {
+    const existentes = await db.execute(
+      sql`select column_name from information_schema.columns where table_name = 'checklist_item_defs' and column_name in ('photo_required', 'excluded_modelos')`
+    );
+    const nomes = new Set(
+      (existentes as unknown as { column_name: string }[]).map((r) => r.column_name)
+    );
+    if (!nomes.has("photo_required")) {
+      await db.execute(
+        sql.raw(
+          `ALTER TABLE "checklist_item_defs" ADD COLUMN IF NOT EXISTS "photo_required" boolean DEFAULT false NOT NULL`
+        )
+      );
+    }
+    if (!nomes.has("excluded_modelos")) {
+      await db.execute(
+        sql.raw(
+          `ALTER TABLE "checklist_item_defs" ADD COLUMN IF NOT EXISTS "excluded_modelos" text`
+        )
+      );
+    }
+  })().catch((err) => {
+    itemRuleColumnsReady = null;
+    throw err;
+  });
+  return itemRuleColumnsReady;
+}
+
 export async function listChecklistItemDefs() {
+  await ensureChecklistItemRuleColumns();
   return db
     .select()
     .from(checklistItemDefs)
@@ -318,6 +355,7 @@ export async function listChecklistItemDefs() {
  * order so it reads the same way the checklist itself is grouped.
  */
 export async function listAllChecklistItemDefs() {
+  await ensureChecklistItemRuleColumns();
   return db
     .select()
     .from(checklistItemDefs)

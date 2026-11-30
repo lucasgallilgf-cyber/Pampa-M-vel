@@ -6,6 +6,7 @@ import { eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { checklistItemDefs } from "@/db/schema";
 import { requireUser } from "@/lib/auth";
+import { ensureChecklistItemRuleColumns } from "@/lib/queries";
 
 export type ChecklistItemFormState = { error: string | null };
 
@@ -73,4 +74,43 @@ export async function toggleChecklistItemActiveAction(
     return { error: "Erro ao atualizar item." };
   }
   return { error: null };
+}
+
+export type ItemRulesState = { error: string | null; saved?: boolean };
+
+/**
+ * Regras por item: "foto obrigatória" (exige ao menos uma foto mesmo com
+ * OK) e "não se aplica aos modelos" (o item some do checklist de veículos
+ * cujo modelo contém alguma dessas palavras, ex.: "Strada" no item "Bancos
+ * traseiro"). Só vale para os próximos checklists.
+ */
+export async function updateChecklistItemRulesAction(
+  _prevState: ItemRulesState,
+  formData: FormData
+): Promise<ItemRulesState> {
+  await requireUser(["ADMIN"]);
+  const id = formData.get("id")?.toString();
+  if (!id) return { error: "Item inválido." };
+  const photoRequired = formData.get("photoRequired") === "on";
+  const excludedModelos =
+    formData
+      .get("excludedModelos")
+      ?.toString()
+      .split(/[,;\n]+/)
+      .map((p) => p.trim())
+      .filter(Boolean)
+      .join(", ") || null;
+
+  try {
+    await ensureChecklistItemRuleColumns();
+    await db
+      .update(checklistItemDefs)
+      .set({ photoRequired, excludedModelos })
+      .where(eq(checklistItemDefs.id, id));
+    revalidatePath("/checklist-itens");
+  } catch (err) {
+    unstable_rethrow(err);
+    return { error: "Erro ao salvar as regras do item." };
+  }
+  return { error: null, saved: true };
 }

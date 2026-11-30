@@ -48,6 +48,11 @@ const NAV_ITEMS: {
     roles: ["ADMIN"],
   },
   {
+    href: "/admin/lembretes",
+    label: "Lembretes",
+    roles: ["ADMIN"],
+  },
+  {
     href: "/checklist-itens",
     label: "Itens de checklist",
     roles: ["ADMIN"],

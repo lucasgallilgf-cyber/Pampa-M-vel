@@ -13,8 +13,8 @@ import {
   checklistItemDefs,
 } from "@/db/schema";
 import { getSession } from "@/lib/auth";
-import { upsertVehicleRevision } from "@/lib/queries";
-import { REVISION_INTERVAL_KM } from "@/lib/domain";
+import { upsertVehicleRevision, ensureChecklistItemRuleColumns } from "@/lib/queries";
+import { REVISION_INTERVAL_KM, itemAplicaAoVeiculo } from "@/lib/domain";
 
 type ItemStatus = "OK" | "AVARIA" | "NAO_APLICAVEL";
 
@@ -80,10 +80,13 @@ async function submitChecklist(formData: FormData) {
     );
   }
 
-  const itemDefs = await db
-    .select()
-    .from(checklistItemDefs)
-    .where(eq(checklistItemDefs.active, true));
+  await ensureChecklistItemRuleColumns();
+  const itemDefs = (
+    await db
+      .select()
+      .from(checklistItemDefs)
+      .where(eq(checklistItemDefs.active, true))
+  ).filter((def) => itemAplicaAoVeiculo(def.excludedModelos, vehicle));
 
   type Pending = {
     itemDefId: string;
@@ -103,6 +106,18 @@ async function submitChecklist(formData: FormData) {
       .filter((u) => isValidPhotoUrl(u, vehicleId));
     return { itemDefId: def.id, label: def.label, status, notes, photoUrls };
   });
+
+  const defsPorId = new Map(itemDefs.map((d) => [d.id, d]));
+  const semFoto = pending.find(
+    (p) =>
+      p.photoUrls.length === 0 &&
+      (p.status === "AVARIA" || defsPorId.get(p.itemDefId)?.photoRequired)
+  );
+  if (semFoto) {
+    throw new Error(
+      `Adicione pelo menos uma foto do item "${semFoto.label}" antes de enviar o checklist.`
+    );
+  }
 
   const avariaItems = pending.filter((p) => p.status === "AVARIA");
   const hasAvaria = avariaItems.length > 0;

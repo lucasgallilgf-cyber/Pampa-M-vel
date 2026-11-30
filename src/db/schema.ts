@@ -95,6 +95,12 @@ export const checklistItemDefs = pgTable("checklist_item_defs", {
   category: text("category").notNull(),
   order: integer("order").default(0).notNull(),
   active: boolean("active").default(true).notNull(),
+  /** Exige ao menos uma foto neste item mesmo com status OK. */
+  photoRequired: boolean("photo_required").default(false).notNull(),
+  /** Palavras (separadas por vírgula) que, se aparecerem no modelo do
+   * veículo, fazem o item não se aplicar a ele (ex.: "Strada" no item
+   * "Bancos traseiro"). Vazio = vale para todos. */
+  excludedModelos: text("excluded_modelos"),
 });
 
 export const vehicles = pgTable(
