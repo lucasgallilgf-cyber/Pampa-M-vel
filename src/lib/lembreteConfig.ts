@@ -2,14 +2,16 @@ import { sql } from "drizzle-orm";
 import { db } from "@/db";
 
 /**
- * Blocos de destinatários do lembrete por e-mail. Cada bloco tem as suas
- * próprias opções (ligado/desligado e quais painéis recebe) e, quando é o
- * caso, uma lista de e-mails cadastrada na tela Lembretes.
+ * Blocos de destinatários do lembrete por e-mail. Quem recebe sempre vem do
+ * cadastro de Usuários (nome, e-mail, filial principal e "outras filiais que
+ * também gerencia"): nada de lista de e-mails paralela. Cada bloco tem as
+ * suas próprias opções (ligado/desligado e quais painéis recebe).
  *
- *  - escopo "filiais": cada e-mail só vê as filiais dele;
+ *  - escopo "filiais": a pessoa só vê as filiais do cadastro dela;
  *  - escopo "todas": vê todas as filiais;
- *  - auto: além da lista, entram os usuários cadastrados com aquele cargo
- *    (a filial principal + "outras filiais que também gerencia").
+ *  - cargoAuto: usuários com aquele cargo entram sozinhos no bloco;
+ *  - porSelecao: o ADMIN escolhe, na tela Lembretes, quais usuários
+ *    cadastrados fazem parte do bloco.
  */
 export const BLOCOS = [
   "ANALISTAS",
@@ -27,6 +29,8 @@ export const BLOCO_INFO: Record<
     escopo: "filiais" | "todas";
     /** Usuários do cadastro com este cargo entram sozinhos no bloco. */
     cargoAuto: "SUPERVISOR" | "GERENTE" | null;
+    /** O ADMIN escolhe os usuários do bloco na tela Lembretes. */
+    porSelecao: boolean;
     descricao: string;
   }
 > = {
@@ -34,33 +38,39 @@ export const BLOCO_INFO: Record<
     titulo: "Analistas",
     escopo: "filiais",
     cargoAuto: null,
-    descricao: "Recebem só as filiais escolhidas para cada e-mail.",
+    porSelecao: true,
+    descricao:
+      "Escolha entre os usuários cadastrados. Cada analista recebe as filiais que estão no cadastro dele (principal + adicionais).",
   },
   SUPERVISORES: {
     titulo: "Supervisores",
     escopo: "filiais",
     cargoAuto: "SUPERVISOR",
+    porSelecao: false,
     descricao:
-      "Os supervisores cadastrados entram sozinhos, com a filial deles (principal + adicionais). Dá para acrescentar outros e-mails.",
+      "Todos os usuários com cargo Supervisor entram sozinhos, com as filiais do cadastro (principal + adicionais).",
   },
   GERENTES: {
     titulo: "Gerentes",
     escopo: "filiais",
     cargoAuto: "GERENTE",
+    porSelecao: false,
     descricao:
-      "Os gerentes cadastrados entram sozinhos, com as filiais deles (principal + adicionais). Gerente sem filial cadastrada recebe todas. Dá para acrescentar outros e-mails.",
+      "Todos os usuários com cargo Gerente entram sozinhos, com as filiais do cadastro (principal + adicionais). Gerente sem filial cadastrada recebe todas.",
   },
   CORPORATIVO: {
     titulo: "Corporativo",
     escopo: "todas",
     cargoAuto: null,
-    descricao: "Recebem todas as filiais.",
+    porSelecao: true,
+    descricao: "Escolha entre os usuários cadastrados. Recebem todas as filiais.",
   },
   DIRETORIA: {
     titulo: "Diretoria",
     escopo: "todas",
     cargoAuto: null,
-    descricao: "Recebem todas as filiais.",
+    porSelecao: true,
+    descricao: "Escolha entre os usuários cadastrados. Recebem todas as filiais.",
   },
 };
 
@@ -73,12 +83,13 @@ export type BlocoConfig = {
   avarias: boolean;
 };
 
-export type EmailManual = {
-  id: string;
+export type Membro = {
   bloco: Bloco;
+  userId: string;
   nome: string;
   email: string;
-  /** Vazio nos blocos que recebem todas as filiais. */
+  ativo: boolean;
+  /** Filial principal + adicionais do cadastro de Usuários. */
   filialIds: string[];
 };
 
@@ -106,14 +117,11 @@ export function ensureLembreteTables(): Promise<void> {
       )`)
     );
     await db.execute(
-      sql.raw(`CREATE TABLE IF NOT EXISTS "lembrete_emails" (
-        "id" text PRIMARY KEY DEFAULT gen_random_uuid()::text,
+      sql.raw(`CREATE TABLE IF NOT EXISTS "lembrete_membros" (
         "bloco" text NOT NULL,
-        "nome" text NOT NULL,
-        "email" text NOT NULL,
-        "filial_ids" text NOT NULL DEFAULT '',
+        "user_id" text NOT NULL,
         "created_at" timestamp NOT NULL DEFAULT now(),
-        UNIQUE ("bloco", "email")
+        PRIMARY KEY ("bloco", "user_id")
       )`)
     );
   })().catch((err) => {
@@ -157,54 +165,61 @@ export async function salvarBloco(config: BlocoConfig): Promise<void> {
   `);
 }
 
-export async function listarEmailsManuais(): Promise<EmailManual[]> {
+/** Usuários escolhidos para os blocos "por seleção" (com dados do cadastro). */
+export async function listarMembros(): Promise<Membro[]> {
   await ensureLembreteTables();
-  const rows = (await db.execute(
-    sql`select id, bloco, nome, email, filial_ids from lembrete_emails order by bloco, lower(nome), email`
-  )) as unknown as {
-    id: string;
+  const rows = (await db.execute(sql`
+    select m.bloco, u.id as user_id, u.name, u.email, u.active, u.filial_id,
+           coalesce(
+             (select string_agg(uf.filial_id, ',') from user_filiais uf where uf.user_id = u.id),
+             ''
+           ) as extras
+    from lembrete_membros m
+    join users u on u.id = m.user_id
+    order by m.bloco, lower(u.name)
+  `)) as unknown as {
     bloco: string;
-    nome: string;
+    user_id: string;
+    name: string;
     email: string;
-    filial_ids: string;
+    active: boolean;
+    filial_id: string | null;
+    extras: string;
   }[];
   return rows
     .filter((r) => ehBloco(r.bloco))
-    .map((r) => ({
-      id: r.id,
-      bloco: r.bloco as Bloco,
-      nome: r.nome,
-      email: r.email,
-      filialIds: r.filial_ids.split(",").filter(Boolean),
-    }));
+    .map((r) => {
+      const ids = new Set(r.extras.split(",").filter(Boolean));
+      if (r.filial_id) ids.add(r.filial_id);
+      return {
+        bloco: r.bloco as Bloco,
+        userId: r.user_id,
+        nome: r.name,
+        email: r.email.trim().toLowerCase(),
+        ativo: r.active,
+        filialIds: Array.from(ids),
+      };
+    });
 }
 
-export async function adicionarEmailManual(input: {
-  bloco: Bloco;
-  nome: string;
-  email: string;
-  filialIds: string[];
-}): Promise<void> {
+export async function adicionarMembro(bloco: Bloco, userId: string): Promise<void> {
   await ensureLembreteTables();
-  const email = input.email.trim().toLowerCase();
-  if (!emailValido(email)) throw new Error("E-mail inválido.");
-  const escopoFiliais = BLOCO_INFO[input.bloco].escopo === "filiais";
-  const filialIds = escopoFiliais
-    ? Array.from(new Set(input.filialIds.filter(Boolean)))
-    : [];
-  if (escopoFiliais && filialIds.length === 0) {
-    throw new Error("Escolha ao menos uma filial para este e-mail.");
+  if (!BLOCO_INFO[bloco].porSelecao) {
+    throw new Error("Este bloco é preenchido automaticamente pelo cargo.");
   }
-  const nome = input.nome.trim() || email;
+  const existe = (await db.execute(
+    sql`select 1 as ok from users where id = ${userId}`
+  )) as unknown as unknown[];
+  if (existe.length === 0) throw new Error("Usuário não encontrado.");
   await db.execute(sql`
-    insert into lembrete_emails (bloco, nome, email, filial_ids)
-    values (${input.bloco}, ${nome}, ${email}, ${filialIds.join(",")})
-    on conflict (bloco, email) do update
-      set nome = excluded.nome, filial_ids = excluded.filial_ids
+    insert into lembrete_membros (bloco, user_id) values (${bloco}, ${userId})
+    on conflict (bloco, user_id) do nothing
   `);
 }
 
-export async function removerEmailManual(id: string): Promise<void> {
+export async function removerMembro(bloco: Bloco, userId: string): Promise<void> {
   await ensureLembreteTables();
-  await db.execute(sql`delete from lembrete_emails where id = ${id}`);
+  await db.execute(
+    sql`delete from lembrete_membros where bloco = ${bloco} and user_id = ${userId}`
+  );
 }

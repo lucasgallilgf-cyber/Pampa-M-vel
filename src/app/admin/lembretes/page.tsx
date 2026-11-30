@@ -1,7 +1,7 @@
 import Link from "next/link";
-import { asc } from "drizzle-orm";
+import { asc, eq } from "drizzle-orm";
 import { db } from "@/db";
-import { filiais as filiaisTable } from "@/db/schema";
+import { filiais as filiaisTable, users as usersTable } from "@/db/schema";
 import { requireUser } from "@/lib/auth";
 import AppShell from "@/components/AppShell";
 import { executarLembretes } from "@/lib/lembretes";
@@ -9,23 +9,32 @@ import {
   BLOCOS,
   BLOCO_INFO,
   listarBlocos,
-  listarEmailsManuais,
+  listarMembros,
 } from "@/lib/lembreteConfig";
 import { remetente } from "@/lib/mailer";
 import LembreteForm from "./LembreteForm";
-import { AdicionarEmailForm, BlocoConfigForm } from "./BlocoForms";
-import { removerEmailAction } from "./actions";
+import { AdicionarPessoaForm, BlocoConfigForm } from "./BlocoForms";
+import { removerPessoaAction } from "./actions";
 
 export const dynamic = "force-dynamic";
 
 export default async function LembretesPage() {
   const session = await requireUser(["ADMIN"]);
-  const [{ configurado, resultados }, blocos, manuais, listaFiliais] = await Promise.all([
-    executarLembretes({ simular: true }),
-    listarBlocos(),
-    listarEmailsManuais(),
-    db.select({ id: filiaisTable.id, nome: filiaisTable.nome }).from(filiaisTable).orderBy(asc(filiaisTable.nome)),
-  ]);
+  const [{ configurado, resultados }, blocos, membros, listaFiliais, usuariosAtivos] =
+    await Promise.all([
+      executarLembretes({ simular: true }),
+      listarBlocos(),
+      listarMembros(),
+      db
+        .select({ id: filiaisTable.id, nome: filiaisTable.nome })
+        .from(filiaisTable)
+        .orderBy(asc(filiaisTable.nome)),
+      db
+        .select({ id: usersTable.id, nome: usersTable.name, email: usersTable.email, role: usersTable.role })
+        .from(usersTable)
+        .where(eq(usersTable.active, true))
+        .orderBy(asc(usersTable.name)),
+    ]);
   const nomeFilial = new Map(listaFiliais.map((f) => [f.id, f.nome]));
   const comPendencia = resultados.filter((r) => r.status !== "sem_pendencia");
 
@@ -56,8 +65,13 @@ export default async function LembretesPage() {
         {BLOCOS.map((bloco, idx) => {
           const info = BLOCO_INFO[bloco];
           const cfg = blocos.find((b) => b.bloco === bloco)!;
-          const lista = manuais.filter((m) => m.bloco === bloco);
           const escopoFiliais = info.escopo === "filiais";
+          const lista = membros.filter((m) => m.bloco === bloco);
+          const noBloco = new Set(lista.map((m) => m.userId));
+          const candidatos = usuariosAtivos.filter((u) => !noBloco.has(u.id));
+          const automaticos = info.cargoAuto
+            ? usuariosAtivos.filter((u) => u.role === info.cargoAuto)
+            : [];
           return (
             <section
               key={bloco}
@@ -77,47 +91,73 @@ export default async function LembretesPage() {
                 avarias={cfg.avarias}
               />
 
-              <div className="mt-4">
-                <p className="mb-1 text-xs font-medium uppercase tracking-wide text-slate-400">
-                  E-mails cadastrados aqui ({lista.length})
+              {info.cargoAuto && (
+                <p className="mt-4 text-sm text-slate-600">
+                  {automaticos.length} usuário(s) ativo(s) com cargo{" "}
+                  {info.cargoAuto === "SUPERVISOR" ? "Supervisor" : "Gerente"} no cadastro.
+                  Para incluir ou tirar alguém, mude o cargo ou ative/desative o usuário na
+                  tela de Usuários.
                 </p>
-                {lista.length === 0 ? (
-                  <p className="text-sm text-slate-500">Nenhum e-mail cadastrado neste bloco.</p>
-                ) : (
-                  <ul className="divide-y divide-slate-100 text-sm">
-                    {lista.map((m) => (
-                      <li key={m.id} className="flex items-start justify-between gap-3 py-1.5">
-                        <div>
-                          <span className="text-slate-900">{m.nome}</span>{" "}
-                          <span className="text-slate-500">({m.email})</span>
-                          <div className="text-xs text-slate-400">
-                            {escopoFiliais
-                              ? m.filialIds.map((id) => nomeFilial.get(id) ?? id).join(", ")
-                              : "Todas as filiais"}
-                          </div>
-                        </div>
-                        <form action={removerEmailAction}>
-                          <input type="hidden" name="id" value={m.id} />
-                          <button
-                            type="submit"
-                            className="text-xs text-red-600 hover:underline"
-                          >
-                            Remover
-                          </button>
-                        </form>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
+              )}
 
-              <div className="mt-3">
-                <AdicionarEmailForm
-                  bloco={bloco}
-                  escopoFiliais={escopoFiliais}
-                  filiais={listaFiliais}
-                />
-              </div>
+              {info.porSelecao && (
+                <>
+                  <div className="mt-4">
+                    <p className="mb-1 text-xs font-medium uppercase tracking-wide text-slate-400">
+                      Pessoas neste bloco ({lista.length})
+                    </p>
+                    {lista.length === 0 ? (
+                      <p className="text-sm text-slate-500">Ninguém escolhido ainda.</p>
+                    ) : (
+                      <ul className="divide-y divide-slate-100 text-sm">
+                        {lista.map((m) => {
+                          const semFilial = escopoFiliais && m.filialIds.length === 0;
+                          return (
+                            <li
+                              key={m.userId}
+                              className="flex items-start justify-between gap-3 py-1.5"
+                            >
+                              <div>
+                                <span className="text-slate-900">{m.nome}</span>{" "}
+                                <span className="text-slate-500">({m.email})</span>
+                                <div className="text-xs text-slate-400">
+                                  {!m.ativo ? (
+                                    <span className="text-amber-700">
+                                      Usuário desativado: não recebe
+                                    </span>
+                                  ) : semFilial ? (
+                                    <span className="text-amber-700">
+                                      Sem filial no cadastro: não recebe. Informe a filial na
+                                      tela de Usuários.
+                                    </span>
+                                  ) : escopoFiliais ? (
+                                    m.filialIds.map((id) => nomeFilial.get(id) ?? id).join(", ")
+                                  ) : (
+                                    "Todas as filiais"
+                                  )}
+                                </div>
+                              </div>
+                              <form action={removerPessoaAction}>
+                                <input type="hidden" name="bloco" value={bloco} />
+                                <input type="hidden" name="userId" value={m.userId} />
+                                <button
+                                  type="submit"
+                                  className="text-xs text-red-600 hover:underline"
+                                >
+                                  Remover
+                                </button>
+                              </form>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
+                  </div>
+                  <div className="mt-3">
+                    <AdicionarPessoaForm bloco={bloco} pessoas={candidatos} />
+                  </div>
+                </>
+              )}
             </section>
           );
         })}

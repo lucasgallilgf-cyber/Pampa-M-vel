@@ -14,7 +14,7 @@ import {
   Bloco,
   emailValido,
   listarBlocos,
-  listarEmailsManuais,
+  listarMembros,
 } from "./lembreteConfig";
 import { emailConfigurado, enviarEmail } from "./mailer";
 
@@ -123,15 +123,16 @@ export type Destinatario = {
 };
 
 /**
- * Quem recebe, conforme os blocos configurados na tela Lembretes. Bloco
- * desligado não envia nada. Usuários inativos ficam de fora. Se a mesma
+ * Quem recebe, conforme os blocos configurados na tela Lembretes, sempre a
+ * partir do cadastro de Usuários. Bloco desligado não envia nada. Usuários
+ * inativos ficam de fora. Se a mesma
  * pessoa está em mais de um bloco, ela recebe um único e-mail com a soma do
  * que cada bloco lhe dá (filiais e painéis de cada regra, sem misturar).
  */
 export async function carregarDestinatarios(): Promise<Destinatario[]> {
-  const [blocos, manuais, lista, extras] = await Promise.all([
+  const [blocos, membros, lista, extras] = await Promise.all([
     listarBlocos(),
-    listarEmailsManuais(),
+    listarMembros(),
     db
       .select({
         id: users.id,
@@ -186,12 +187,14 @@ export async function carregarDestinatarios(): Promise<Destinatario[]> {
       }
     }
 
-    for (const m of manuais) {
-      if (m.bloco !== cfg.bloco) continue;
-      if (info.escopo === "todas") {
-        adicionar(m.nome, m.email, { ...base, filialIds: null });
-      } else if (m.filialIds.length > 0) {
-        adicionar(m.nome, m.email, { ...base, filialIds: m.filialIds });
+    if (info.porSelecao) {
+      for (const m of membros) {
+        if (m.bloco !== cfg.bloco || !m.ativo || !emailValido(m.email)) continue;
+        if (info.escopo === "todas") {
+          adicionar(m.nome, m.email, { ...base, filialIds: null });
+        } else if (m.filialIds.length > 0) {
+          adicionar(m.nome, m.email, { ...base, filialIds: m.filialIds });
+        }
       }
     }
   }

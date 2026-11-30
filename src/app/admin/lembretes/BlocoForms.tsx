@@ -2,7 +2,7 @@
 
 import { useActionState } from "react";
 import {
-  adicionarEmailAction,
+  adicionarPessoaAction,
   BlocoState,
   salvarBlocoAction,
 } from "./actions";
@@ -54,32 +54,40 @@ export function BlocoConfigForm({
   );
 }
 
-export function AdicionarEmailForm({
+export function AdicionarPessoaForm({
   bloco,
-  escopoFiliais,
-  filiais,
+  pessoas,
 }: {
   bloco: string;
-  escopoFiliais: boolean;
-  filiais: { id: string; nome: string }[];
+  pessoas: { id: string; nome: string; email: string }[];
 }) {
-  const [state, formAction, pending] = useActionState(adicionarEmailAction, initial);
+  const [state, formAction, pending] = useActionState(adicionarPessoaAction, initial);
+  if (pessoas.length === 0) {
+    return (
+      <p className="text-sm text-slate-500">
+        Todos os usuários ativos já estão neste bloco.
+      </p>
+    );
+  }
   return (
     <form action={formAction} className="space-y-2 rounded-lg bg-slate-50 p-3">
       <input type="hidden" name="bloco" value={bloco} />
       <div className="flex flex-wrap gap-2">
-        <input
-          name="nome"
-          placeholder="Nome (opcional)"
-          className="w-48 rounded-lg border border-slate-300 px-3 py-1.5 text-sm outline-none focus:border-slate-500"
-        />
-        <input
-          name="email"
-          type="email"
+        <select
+          name="userId"
           required
-          placeholder="e-mail@pampa.net"
-          className="w-64 rounded-lg border border-slate-300 px-3 py-1.5 text-sm outline-none focus:border-slate-500"
-        />
+          defaultValue=""
+          className="w-80 max-w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm outline-none focus:border-slate-500"
+        >
+          <option value="" disabled>
+            Escolha uma pessoa do cadastro de Usuários…
+          </option>
+          {pessoas.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.nome} ({p.email})
+            </option>
+          ))}
+        </select>
         <button
           type="submit"
           disabled={pending}
@@ -88,23 +96,7 @@ export function AdicionarEmailForm({
           {pending ? "Adicionando…" : "Adicionar"}
         </button>
       </div>
-      {escopoFiliais && (
-        <div>
-          <p className="mb-1 text-xs text-slate-500">Filiais que este e-mail recebe:</p>
-          <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm text-slate-700 sm:grid-cols-3">
-            {filiais.map((f) => (
-              <label key={f.id} className="flex items-center gap-2">
-                <input type="checkbox" name="filialId" value={f.id} />
-                {f.nome}
-              </label>
-            ))}
-          </div>
-        </div>
-      )}
       {state.error && <p className="text-sm text-red-700">{state.error}</p>}
-      {state.ok && !pending && !state.error && (
-        <p className="text-xs text-emerald-700">Adicionado.</p>
-      )}
     </form>
   );
 }

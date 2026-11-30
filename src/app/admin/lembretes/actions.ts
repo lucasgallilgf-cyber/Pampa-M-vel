@@ -4,9 +4,9 @@ import { revalidatePath } from "next/cache";
 import { requireUser } from "@/lib/auth";
 import { executarLembretes, ResultadoEnvio } from "@/lib/lembretes";
 import {
-  adicionarEmailManual,
+  adicionarMembro,
   ehBloco,
-  removerEmailManual,
+  removerMembro,
   salvarBloco,
 } from "@/lib/lembreteConfig";
 
@@ -67,21 +67,18 @@ export async function salvarBlocoAction(
   return { error: null, ok: true };
 }
 
-/** Acrescenta (ou atualiza) um e-mail em um bloco. */
-export async function adicionarEmailAction(
+/** Inclui um usuário cadastrado em um bloco (Analistas, Corporativo, Diretoria). */
+export async function adicionarPessoaAction(
   _prev: BlocoState,
   formData: FormData
 ): Promise<BlocoState> {
   await requireUser(["ADMIN"]);
   const bloco = String(formData.get("bloco") ?? "");
   if (!ehBloco(bloco)) return { error: "Bloco inválido." };
+  const userId = String(formData.get("userId") ?? "");
+  if (!userId) return { error: "Escolha uma pessoa na lista." };
   try {
-    await adicionarEmailManual({
-      bloco,
-      nome: String(formData.get("nome") ?? ""),
-      email: String(formData.get("email") ?? ""),
-      filialIds: formData.getAll("filialId").map(String),
-    });
+    await adicionarMembro(bloco, userId);
   } catch (err) {
     return { error: err instanceof Error ? err.message : "Não foi possível adicionar." };
   }
@@ -89,10 +86,11 @@ export async function adicionarEmailAction(
   return { error: null, ok: true };
 }
 
-export async function removerEmailAction(formData: FormData): Promise<void> {
+export async function removerPessoaAction(formData: FormData): Promise<void> {
   await requireUser(["ADMIN"]);
-  const id = String(formData.get("id") ?? "");
-  if (!id) return;
-  await removerEmailManual(id);
+  const bloco = String(formData.get("bloco") ?? "");
+  const userId = String(formData.get("userId") ?? "");
+  if (!ehBloco(bloco) || !userId) return;
+  await removerMembro(bloco, userId);
   revalidatePath("/admin/lembretes");
 }
